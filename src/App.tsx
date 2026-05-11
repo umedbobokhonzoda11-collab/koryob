@@ -19,8 +19,7 @@ import {
   MessageCircle,
   Send,
   Phone,
-  LogOut,
-  LogIn
+  LogOut
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { clsx, type ClassValue } from 'clsx';
@@ -42,7 +41,7 @@ import {
   signOut, 
   User as FirebaseUser 
 } from 'firebase/auth';
-import { db, auth, signInWithGoogle } from './lib/firebase';
+import { db, auth, authenticateWithEmailOnly } from './lib/firebase';
 
 // Utility for tailwind classes
 function cn(...inputs: ClassValue[]) {
@@ -201,6 +200,10 @@ export default function App() {
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   
+  // Auth Form State
+  const [emailInput, setEmailInput] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+
   const [userName, setUserName] = useState(() => {
     return localStorage.getItem('userName') || 'Корбар';
   });
@@ -235,6 +238,7 @@ export default function App() {
 
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [showAddJobModal, setShowAddJobModal] = useState(false);
+  const [showProfileSetup, setShowProfileSetup] = useState(false);
   
   // New Job Form State
   const [newJob, setNewJob] = useState({
@@ -269,10 +273,16 @@ export default function App() {
             setUserAvatarUrl(data.avatar || u.photoURL || null);
             setUserPhone(data.phone || '');
             setUserSocials(data.socials || { whatsapp: '', telegram: '', instagram: '' });
+            
+            // If they have no name saved, prompt them
+            if (!data.name && !u.displayName) {
+              setShowProfileSetup(true);
+            }
           } else {
-            // First time login - set basic info
+            // First time login - set basic info and show setup
             setUserName(u.displayName || 'Корбар');
             setUserAvatarUrl(u.photoURL || null);
+            setShowProfileSetup(true);
           }
         } catch (e) {
           handleFirestoreError(e, OperationType.GET, `users/${u.uid}`);
@@ -369,6 +379,32 @@ export default function App() {
         setUserAvatarUrl(reader.result as string);
       };
       reader.readAsDataURL(file);
+    }
+  };
+
+  const handleEmailAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    if (!emailInput) {
+      setAuthError('Лутфан почтаро ворид кунед.');
+      return;
+    }
+    
+    try {
+      await authenticateWithEmailOnly(emailInput);
+      // Reset inputs on success
+      setEmailInput('');
+    } catch (error: any) {
+      let message = 'Хатогӣ рӯй дод. Лутфан бори дигар кӯшиш кунед.';
+      
+      if (error.code === 'auth/invalid-email') {
+        message = 'Почтаи нодуруст ворид карда шуд.';
+      } else if (error.code === 'auth/too-many-requests') {
+        message = 'Кӯшишҳои зиёд. Лутфан дертар кӯшиш кунед.';
+      }
+      
+      setAuthError(message);
+      handleFirestoreError(error, OperationType.WRITE, 'auth');
     }
   };
 
@@ -670,19 +706,36 @@ export default function App() {
           <h3 className="font-bold text-lg mb-4">Профил</h3>
           <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm flex flex-col items-center gap-4">
             {!user ? (
-              <div className="text-center py-4">
+              <div className="w-full">
                 <div className="w-20 h-20 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-4 text-blue-600">
                   <UserIcon size={40} />
                 </div>
-                <h4 className="font-bold text-lg mb-2">Хуш омадед!</h4>
-                <p className="text-gray-500 text-xs mb-6 px-4">Барои гузоштани эълон ва дидани маълумоти пурра ворид шавед.</p>
-                <button 
-                  onClick={signInWithGoogle}
-                  className="px-8 py-3 bg-blue-600 text-white rounded-2xl font-bold flex items-center gap-2 mx-auto active:scale-95 transition-transform shadow-md shadow-blue-100"
-                >
-                  <LogIn size={20} />
-                  Ворид шудан бо Google
-                </button>
+                <h4 className="font-bold text-lg mb-2 text-center">Хуш омадед!</h4>
+                <p className="text-gray-500 text-xs mb-6 px-4 text-center">Танҳо почтаро нависед ва ворид шавед.</p>
+                
+                <form onSubmit={handleEmailAuth} className="space-y-3 px-4">
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-400 mb-1 ml-1 uppercase">Email</label>
+                    <input 
+                      type="email"
+                      placeholder="email@example.com"
+                      className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all text-sm"
+                      value={emailInput}
+                      onChange={(e) => setEmailInput(e.target.value)}
+                    />
+                  </div>
+                  
+                  {authError && (
+                    <p className="text-red-500 text-[10px] px-1">{authError}</p>
+                  )}
+
+                  <button 
+                    type="submit"
+                    className="w-full py-3 bg-blue-600 text-white rounded-xl font-bold active:scale-95 transition-transform shadow-md shadow-blue-100 mt-2"
+                  >
+                    Ворид шудан
+                  </button>
+                </form>
               </div>
             ) : (
               <>
@@ -1068,6 +1121,70 @@ export default function App() {
                     />
                   </button>
                 </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Profile Setup Modal */}
+      <AnimatePresence>
+        {showProfileSetup && (
+          <motion.div 
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-md flex items-center justify-center p-4"
+          >
+            <motion.div 
+              initial={{ scale: 0.9, opacity: 0, y: 20 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              className="bg-white p-8 rounded-[2.5rem] w-full max-w-sm relative shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="text-center mb-6">
+                <div className="w-20 h-20 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-4 text-blue-600 ring-8 ring-blue-50/50">
+                  <UserIcon size={40} />
+                </div>
+                <h3 className="text-2xl font-bold mb-2">Хуш омадед!</h3>
+                <p className="text-gray-500 text-sm">Марҳилаи охирин: Маълумоти худро ворид кунед.</p>
+              </div>
+
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-400 mb-1 ml-1 uppercase">Ному Насаб</label>
+                  <input 
+                    type="text"
+                    placeholder="Номи шумо"
+                    className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all font-semibold"
+                    value={userName}
+                    onChange={(e) => setUserName(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-400 mb-1 ml-1 uppercase">Телефон</label>
+                  <input 
+                    type="tel"
+                    placeholder="+992 000 00 00 00"
+                    className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all font-mono"
+                    value={userPhone}
+                    onChange={(e) => setUserPhone(e.target.value)}
+                  />
+                </div>
+                
+                <button 
+                  onClick={() => {
+                    if (userName.trim().length < 2) {
+                      alert('Лутфан номи худро ворид кунед');
+                      return;
+                    }
+                    setShowProfileSetup(false);
+                    alert('Хуш омадед ба Корёб!');
+                  }}
+                  className="w-full py-4 bg-blue-600 text-white rounded-2xl font-bold active:scale-95 transition-transform mt-4 shadow-lg shadow-blue-100 text-lg"
+                >
+                  Оғоз кардан
+                </button>
               </div>
             </motion.div>
           </motion.div>

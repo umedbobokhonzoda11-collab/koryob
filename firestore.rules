@@ -6,6 +6,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Allow public read for connectivity test
+    match /test/connection {
+      allow read: if true;
+    }
+
     // Phase 3: Primitive Definition
     function isSignedIn() {
       return request.auth != null;
