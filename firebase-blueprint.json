@@ -1,0 +1,50 @@
+{
+  "entities": {
+    "Job": {
+      "title": "Job Posting",
+      "description": "A job opening posted by a user",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Job title" },
+        "company": { "type": "string", "description": "Company name or creator name" },
+        "location": { "type": "string", "description": "City" },
+        "category": { "type": "string", "description": "Job category" },
+        "salary": { "type": "string", "description": "Monthly salary" },
+        "description": { "type": "string", "description": "Job details" },
+        "requirements": { "type": "string", "description": "Requirements" },
+        "phone": { "type": "string", "description": "Contact phone" },
+        "whatsapp": { "type": "string", "description": "WhatsApp number" },
+        "telegram": { "type": "string", "description": "Telegram username" },
+        "instagram": { "type": "string", "description": "Instagram username" },
+        "logo": { "type": "string", "description": "URL to the company logo or avatar" },
+        "createdAt": { "type": "number", "description": "Timestamp in ms" },
+        "userId": { "type": "string", "description": "UID of the creator" }
+      },
+      "required": ["title", "company", "location", "category", "salary", "createdAt", "userId"]
+    },
+    "User": {
+      "title": "User Profile",
+      "description": "Public and private information about a user",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "avatar": { "type": "string" },
+        "phone": { "type": "string" },
+        "whatsapp": { "type": "string" },
+        "telegram": { "type": "string" },
+        "instagram": { "type": "string" }
+      },
+      "required": ["name"]
+    }
+  },
+  "firestore": {
+    "jobs": {
+      "schema": "Job",
+      "description": "Collection of all job postings"
+    },
+    "users": {
+      "schema": "User",
+      "description": "User profiles"
+    }
+  }
+}

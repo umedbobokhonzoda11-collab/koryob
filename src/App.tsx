@@ -6,9 +6,8 @@ import {
   Bookmark, 
   Filter, 
   Plus,
-  X,
   Home, 
-  User, 
+  User as UserIcon, 
   Menu,
   Bell, 
   TrendingUp,
@@ -18,28 +17,100 @@ import {
   ChevronRight,
   Instagram,
   MessageCircle,
-  MessageSquare,
   Send,
-  Phone
+  Phone,
+  LogOut,
+  LogIn
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { 
+  collection, 
+  onSnapshot, 
+  addDoc, 
+  query, 
+  orderBy, 
+  limit, 
+  Timestamp,
+  doc,
+  setDoc,
+  getDoc
+} from 'firebase/firestore';
+import { 
+  onAuthStateChanged, 
+  signOut, 
+  User as FirebaseUser 
+} from 'firebase/auth';
+import { db, auth, signInWithGoogle } from './lib/firebase';
 
 // Utility for tailwind classes
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-// Mock Data
-const INITIAL_JOBS: any[] = [];
+// Error handling for Firestore
+enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+  }
+}
+
+function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+    },
+    operationType,
+    path
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+}
+
+// Common Types
+interface Job {
+  id: string;
+  title: string;
+  company: string;
+  location: string;
+  category: string;
+  salary: string;
+  description: string;
+  requirements: string;
+  phone?: string;
+  whatsapp?: string;
+  telegram?: string;
+  instagram?: string;
+  logo: string;
+  createdAt: number;
+  userId: string;
+}
+
+// Mock Data removed
 
 const CATEGORIES = [
   { name: 'Хизматрасонӣ', icon: Bell },
   { name: 'Кормандони хона', icon: Home },
   { name: 'Фурӯш ва савдо', icon: TrendingUp },
   { name: 'Муҳосибӣ ва молия', icon: Briefcase },
-  { name: 'Агентиҳои кадрӣ', icon: User },
+  { name: 'Агентиҳои кадрӣ', icon: UserIcon },
   { name: 'Кормандони маъмурӣ', icon: Briefcase },
   { name: 'Кормандони техникӣ', icon: LayoutGrid },
   { name: 'Маркетинг ва дизайн', icon: Search },
@@ -50,7 +121,9 @@ const CITIES = ['Ҳама', 'Душанбе', 'Хуҷанд', 'Кӯлоб', 'Б�
 // Job Card Component for reuse
 const JobCard = ({ job, setSelectedJob, toggleSaveJob, savedJobIds }: any) => (
   <motion.div 
-    layoutId={job.id}
+    initial={{ opacity: 0, y: 10 }}
+    animate={{ opacity: 1, y: 0 }}
+    transition={{ duration: 0.2 }}
     key={job.id}
     onClick={() => setSelectedJob(job)}
     className="bg-white py-1.5 px-4 rounded-3xl border border-gray-100 shadow-sm active:bg-gray-50 transition-colors cursor-pointer relative"
@@ -125,26 +198,15 @@ function formatRelativeTime(timestamp: number) {
 export default function App() {
   const [activeTab, setActiveTab] = useState('home');
   const [searchQuery, setSearchQuery] = useState('');
+  const [user, setUser] = useState<FirebaseUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
   
   const [userName, setUserName] = useState(() => {
-    return localStorage.getItem('userName') || 'Умед';
+    return localStorage.getItem('userName') || 'Корбар';
   });
 
-  // Initialize state from localStorage
-  const [jobs, setJobs] = useState(() => {
-    const saved = localStorage.getItem('jobs');
-    const allJobs = saved ? JSON.parse(saved) : INITIAL_JOBS;
-    const tenDaysInMs = 10 * 24 * 60 * 60 * 1000;
-    const now = Date.now();
-    
-    // Filter out jobs older than 10 days AND filter out "fakes" (jobs not created by user)
-    return allJobs.filter((job: any) => {
-      const isOwner = job.company === userName;
-      if (!isOwner) return false; // Remove fakes
-      if (!job.createdAt) return true; 
-      return now - job.createdAt < tenDaysInMs;
-    });
-  });
+  const [jobs, setJobs] = useState<any[]>([]);
+  const [loadingJobs, setLoadingJobs] = useState(true);
 
   const [userAvatarUrl, setUserAvatarUrl] = useState<string | null>(() => {
     return localStorage.getItem('userAvatarUrl');
@@ -164,11 +226,6 @@ export default function App() {
     return saved ? JSON.parse(saved) : [];
   });
 
-  const [applications, setApplications] = useState<any[]>(() => {
-    const saved = localStorage.getItem('applications');
-    return saved ? JSON.parse(saved) : [];
-  });
-
   const [notifications, setNotifications] = useState<any[]>(() => {
     const saved = localStorage.getItem('notifications');
     return saved ? JSON.parse(saved) : [];
@@ -176,15 +233,8 @@ export default function App() {
 
   const [showNotifications, setShowNotifications] = useState(false);
 
-  const [selectedJob, setSelectedJob] = useState<typeof INITIAL_JOBS[0] | null>(null);
-  const [showApplyModal, setShowApplyModal] = useState(false);
+  const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [showAddJobModal, setShowAddJobModal] = useState(false);
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const [applicantSocials, setApplicantSocials] = useState({
-    whatsapp: '',
-    telegram: '',
-    instagram: ''
-  });
   
   // New Job Form State
   const [newJob, setNewJob] = useState({
@@ -204,47 +254,71 @@ export default function App() {
   // User Profile State
   const [userAvatarSeed] = useState('Umed');
 
-  // Persistence Effects
+  // Auth Persistence and Profile Sync
   useEffect(() => {
-    localStorage.setItem('jobs', JSON.stringify(jobs));
-  }, [jobs]);
+    const unsubscribe = onAuthStateChanged(auth, async (u) => {
+      setUser(u);
+      setAuthLoading(false);
+      if (u) {
+        // Sync profile from Firestore if it exists
+        try {
+          const userDoc = await getDoc(doc(db, 'users', u.uid));
+          if (userDoc.exists()) {
+            const data = userDoc.data();
+            setUserName(data.name || u.displayName || 'Корбар');
+            setUserAvatarUrl(data.avatar || u.photoURL || null);
+            setUserPhone(data.phone || '');
+            setUserSocials(data.socials || { whatsapp: '', telegram: '', instagram: '' });
+          } else {
+            // First time login - set basic info
+            setUserName(u.displayName || 'Корбар');
+            setUserAvatarUrl(u.photoURL || null);
+          }
+        } catch (e) {
+          handleFirestoreError(e, OperationType.GET, `users/${u.uid}`);
+        }
+      }
+    });
+    return () => unsubscribe();
+  }, []);
 
+  // Fetch Jobs from Firestore
   useEffect(() => {
-    localStorage.setItem('userName', userName);
-  }, [userName]);
+    const q = query(collection(db, 'jobs'), orderBy('createdAt', 'desc'), limit(100));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const jobsData = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }));
+      setJobs(jobsData);
+      setLoadingJobs(false);
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'jobs');
+      setLoadingJobs(false);
+    });
 
+    return () => unsubscribe();
+  }, []);
+
+  // Save profile to Firestore when changed (and logged in)
   useEffect(() => {
-    if (userAvatarUrl) {
-      localStorage.setItem('userAvatarUrl', userAvatarUrl);
-    } else {
-      localStorage.removeItem('userAvatarUrl');
+    if (user) {
+      const saveProfile = async () => {
+        try {
+          await setDoc(doc(db, 'users', user.uid), {
+            name: userName,
+            avatar: userAvatarUrl,
+            phone: userPhone,
+            socials: userSocials,
+            updatedAt: Timestamp.now()
+          }, { merge: true });
+        } catch (e) {
+          handleFirestoreError(e, OperationType.WRITE, `users/${user.uid}`);
+        }
+      };
+      saveProfile();
     }
-  }, [userAvatarUrl]);
-
-  useEffect(() => {
-    localStorage.setItem('savedJobIds', JSON.stringify(savedJobIds));
-  }, [savedJobIds]);
-
-  useEffect(() => {
-    localStorage.setItem('userPhone', userPhone);
-  }, [userPhone]);
-
-  useEffect(() => {
-    localStorage.setItem('userSocials', JSON.stringify(userSocials));
-  }, [userSocials]);
-
-  useEffect(() => {
-    localStorage.setItem('applications', JSON.stringify(applications));
-  }, [applications]);
-
-  useEffect(() => {
-    localStorage.setItem('notifications', JSON.stringify(notifications));
-  }, [notifications]);
-
-  useEffect(() => {
-    setPhoneNumber(userPhone);
-    setApplicantSocials(userSocials);
-  }, [userPhone, userSocials]);
+  }, [user, userName, userAvatarUrl, userPhone, userSocials]);
 
   // Notification matching logic
   useEffect(() => {
@@ -298,37 +372,44 @@ export default function App() {
     }
   };
 
-  const handleAddJob = (e: React.FormEvent) => {
+  const handleAddJob = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) {
+      alert("Лутфан аввал ворид шавед (Sign In)");
+      return;
+    }
     if (!newJob.title || !newJob.company || !newJob.salary) return;
 
-    const jobToAdd = {
-      id: Math.random().toString(36).substr(2, 9),
-      ...newJob,
-      salary: `${newJob.salary} сомонӣ`,
-      posted: 'Ҳозир',
-      createdAt: Date.now(),
-      tags: [newJob.location],
-      logo: currentAvatar,
-      color: 'bg-blue-100 text-blue-600'
-    };
+    try {
+      const jobToAdd = {
+        ...newJob,
+        salary: `${newJob.salary} сомонӣ`,
+        createdAt: Date.now(),
+        logo: currentAvatar,
+        userId: user.uid
+      };
 
-    setJobs([jobToAdd, ...jobs]);
-    setShowAddJobModal(false);
-    setNewJob({ 
-      title: '', 
-      company: '', 
-      location: 'Душанбе', 
-      category: CATEGORIES[0].name,
-      salary: '',
-      description: '',
-      requirements: '',
-      phone: '',
-      whatsapp: '',
-      telegram: '',
-      instagram: ''
-    });
-    setActiveTab('home');
+      await addDoc(collection(db, 'jobs'), jobToAdd);
+      
+      setShowAddJobModal(false);
+      setNewJob({ 
+        title: '', 
+        company: '', 
+        location: 'Душанбе', 
+        category: CATEGORIES[0].name,
+        salary: '',
+        description: '',
+        requirements: '',
+        phone: '',
+        whatsapp: '',
+        telegram: '',
+        instagram: ''
+      });
+      setActiveTab('home');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, 'jobs');
+      alert("Хатогӣ ҳангоми иловаи кор. Шартҳои амниятиро санҷед.");
+    }
   };
 
   const currentAvatar = userAvatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${userAvatarSeed}`;
@@ -336,21 +417,34 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedCity, setSelectedCity] = useState<string>('Ҳама');
 
-  const filteredJobs = jobs.filter(job => {
-    const matchesSearch = job.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                         job.company.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = selectedCategory ? job.category === selectedCategory : true;
-    const matchesCity = selectedCity === 'Ҳама' ? true : job.location === selectedCity;
-    return matchesSearch && matchesCategory && matchesCity;
-  });
+  const filteredJobs = React.useMemo(() => {
+    return jobs.filter(job => {
+      const matchesSearch = job.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                           job.company.toLowerCase().includes(searchQuery.toLowerCase());
+      const matchesCategory = selectedCategory ? job.category === selectedCategory : true;
+      const matchesCity = selectedCity === 'Ҳама' ? true : job.location === selectedCity;
+      return matchesSearch && matchesCategory && matchesCity;
+    });
+  }, [jobs, searchQuery, selectedCategory, selectedCity]);
 
   return (
     <div className="min-h-screen bg-[#F9FAFB] pb-24 text-[#1F2937]">
+      {/* Loading Overlay */}
+      {(authLoading || loadingJobs) && (
+        <div className="fixed inset-0 z-[100] bg-white/80 backdrop-blur-sm flex flex-col items-center justify-center">
+          <motion.div 
+            animate={{ rotate: 360 }}
+            transition={{ repeat: Infinity, duration: 1, ease: "linear" }}
+            className="w-10 h-10 border-4 border-blue-100 border-t-blue-600 rounded-full"
+          />
+          <p className="mt-4 text-xs font-bold text-gray-400 capitalize">Корёб...</p>
+        </div>
+      )}
       {/* Header */}
-      <header className="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-gray-100 px-3 py-3">
+      <header className="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-gray-100 px-3 py-1">
         <div className="flex items-center justify-between max-w-lg mx-auto">
           <div>
-            <button className="p-2 rounded-full hover:bg-gray-100 transition-colors">
+            <button className="p-1.5 rounded-full hover:bg-gray-100 transition-colors">
               <Menu size={22} className="text-gray-600" />
             </button>
           </div>
@@ -358,7 +452,7 @@ export default function App() {
             <div className="relative">
               <button 
                 onClick={() => setShowNotifications(!showNotifications)}
-                className="p-2 rounded-full hover:bg-gray-100 transition-colors relative" 
+                className="p-1.5 rounded-full hover:bg-gray-100 transition-colors relative" 
                 id="notification-bell"
               >
                 <Bell size={18} className="text-gray-600" />
@@ -575,36 +669,48 @@ export default function App() {
         <section className={cn("px-3 py-4", activeTab !== 'profile' && "hidden")} id="profile-section">
           <h3 className="font-bold text-lg mb-4">Профил</h3>
           <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm flex flex-col items-center gap-4">
-            <div className="w-24 h-24 rounded-full border-4 border-blue-50 p-1">
-              <img src={currentAvatar} alt="Profile" className="w-full h-full rounded-full object-cover" />
-            </div>
-            <div className="text-center">
-              <h4 className="font-bold text-xl">{userName}</h4>
-              <p className="text-gray-500 text-sm">umedbobokhonzoda11@gmail.com</p>
-            </div>
-            <div className="w-full space-y-2 mt-4">
-              <button 
-                onClick={() => setActiveTab('settings')}
-                className="w-full py-3 bg-gray-50 text-gray-600 rounded-2xl font-semibold hover:bg-gray-100 transition-colors flex items-center justify-center gap-2"
-              >
-                <Settings size={18} />
-                Танзимот
-              </button>
-              <button 
-                onClick={() => setActiveTab('my-jobs')}
-                className="w-full py-3 bg-blue-50 text-blue-600 rounded-2xl font-semibold hover:bg-blue-100 transition-colors flex items-center justify-center gap-2"
-              >
-                <Briefcase size={18} />
-                Корҳои ман
-              </button>
-              <button 
-                onClick={() => setActiveTab('applications')}
-                className="w-full py-3 bg-purple-50 text-purple-600 rounded-2xl font-semibold hover:bg-purple-100 transition-colors flex items-center justify-center gap-2"
-              >
-                <Bell size={18} />
-                Дархостҳо
-              </button>
-            </div>
+            {!user ? (
+              <div className="text-center py-4">
+                <div className="w-20 h-20 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-4 text-blue-600">
+                  <UserIcon size={40} />
+                </div>
+                <h4 className="font-bold text-lg mb-2">Хуш омадед!</h4>
+                <p className="text-gray-500 text-xs mb-6 px-4">Барои гузоштани эълон ва дидани маълумоти пурра ворид шавед.</p>
+                <button 
+                  onClick={signInWithGoogle}
+                  className="px-8 py-3 bg-blue-600 text-white rounded-2xl font-bold flex items-center gap-2 mx-auto active:scale-95 transition-transform shadow-md shadow-blue-100"
+                >
+                  <LogIn size={20} />
+                  Ворид шудан бо Google
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="w-24 h-24 rounded-full border-4 border-blue-50 p-1">
+                  <img src={currentAvatar} alt="Profile" className="w-full h-full rounded-full object-cover" />
+                </div>
+                <div className="text-center">
+                  <h4 className="font-bold text-xl">{userName}</h4>
+                  <p className="text-gray-500 text-sm">{user.email}</p>
+                </div>
+                <div className="w-full space-y-2 mt-4">
+                  <button 
+                    onClick={() => setActiveTab('settings')}
+                    className="w-full py-3 bg-gray-50 text-gray-600 rounded-2xl font-semibold hover:bg-gray-100 transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Settings size={18} />
+                    Танзимот
+                  </button>
+                  <button 
+                    onClick={() => setActiveTab('my-jobs')}
+                    className="w-full py-3 bg-blue-50 text-blue-600 rounded-2xl font-semibold hover:bg-blue-100 transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Briefcase size={18} />
+                    Корҳои ман
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </section>
 
@@ -621,8 +727,8 @@ export default function App() {
           </div>
           
           <div className="space-y-4">
-            {jobs.filter((job: any) => job.company === userName).length > 0 ? (
-              jobs.filter((job: any) => job.company === userName).map((job: any) => (
+            {jobs.filter((job: any) => user && job.userId === user.uid).length > 0 ? (
+              jobs.filter((job: any) => user && job.userId === user.uid).map((job: any) => (
                 <JobCard 
                   key={job.id} 
                   job={job} 
@@ -640,97 +746,6 @@ export default function App() {
                 >
                   + Эълони нав
                 </button>
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* Requests Section */}
-        <section className={cn("px-3 py-4", activeTab !== 'applications' && "hidden")} id="applications-section">
-          <div className="flex items-center gap-4 mb-6">
-            <button 
-              onClick={() => setActiveTab('profile')} 
-              className="p-2 bg-white rounded-xl border border-gray-100 shadow-sm active:scale-95 transition-transform"
-            >
-              <ArrowLeft size={20} />
-            </button>
-            <h3 className="font-bold text-lg">Дархостҳо</h3>
-          </div>
-          
-          <div className="space-y-4">
-            {applications.filter(app => {
-              const job = jobs.find((j: any) => j.id === app.jobId);
-              return job && job.company === userName;
-            }).length > 0 ? (
-              applications.filter(app => {
-                const job = jobs.find((j: any) => j.id === app.jobId);
-                return job && job.company === userName;
-              }).map((app) => (
-                <div key={app.id} className="bg-white p-4 rounded-3xl border border-gray-100 shadow-sm">
-                  <div className="flex items-center gap-3 mb-3">
-                    <img src={app.applicantAvatar} alt="" className="w-10 h-10 rounded-full border border-gray-100" />
-                    <div>
-                      <h4 className="font-bold text-sm">{app.applicantName}</h4>
-                      <p className="text-[10px] text-gray-400">{formatRelativeTime(app.timestamp)}</p>
-                    </div>
-                  </div>
-                  <p className="text-xs text-gray-600 mb-3">
-                    Дархост барои вазифаи: <span className="font-bold text-blue-600">{app.jobTitle}</span>
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <a 
-                      href={`tel:${app.phone}`}
-                      className="py-2 bg-blue-600 text-white rounded-xl text-[10px] font-bold text-center flex items-center justify-center gap-1"
-                    >
-                      <Phone size={12} />
-                      Занг
-                    </a>
-                    {app.phone && (
-                      <a 
-                        href={`https://wa.me/${app.phone.replace(/\s+/g, '').replace('+', '')}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="py-2 bg-green-500 text-white rounded-xl text-[10px] font-bold text-center flex items-center justify-center gap-1"
-                      >
-                        <MessageSquare size={12} />
-                        WhatsApp
-                      </a>
-                    )}
-                    {app.socials?.telegram && (
-                      <a 
-                        href={`https://t.me/${app.socials.telegram.replace('@', '')}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="py-2 bg-sky-500 text-white rounded-xl text-[10px] font-bold text-center flex items-center justify-center gap-1"
-                      >
-                        <Send size={12} />
-                        Telegram
-                      </a>
-                    )}
-                    {app.socials?.instagram && (
-                      <a 
-                        href={`https://instagram.com/${app.socials.instagram.replace('@', '')}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="py-2 bg-gradient-to-tr from-yellow-400 via-pink-500 to-purple-600 text-white rounded-xl text-[10px] font-bold text-center flex items-center justify-center gap-1"
-                      >
-                        <Instagram size={12} />
-                        Instagram
-                      </a>
-                    )}
-                    <button 
-                      onClick={() => setApplications(prev => prev.filter(a => a.id !== app.id))}
-                      className="py-2 bg-gray-100 text-gray-500 rounded-xl text-[10px] font-bold flex items-center justify-center gap-1 hover:bg-red-50 hover:text-red-500 transition-colors"
-                    >
-                      <X size={12} />
-                      Тоза кардан
-                    </button>
-                  </div>
-                </div>
-              ))
-            ) : (
-              <div className="text-center py-12">
-                <p className="text-gray-500 text-sm">Ҳоло ягон дархост нест.</p>
               </div>
             )}
           </div>
@@ -857,7 +872,7 @@ export default function App() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-4">
                     <div className="p-2 bg-purple-50 rounded-lg">
-                      <User size={20} className="text-purple-600" />
+                      <UserIcon size={20} className="text-purple-600" />
                     </div>
                     <div>
                       <p className="font-medium">Амнияти ҳисоб</p>
@@ -868,6 +883,18 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            {user && (
+              <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
+                <button 
+                  onClick={() => signOut(auth)}
+                  className="w-full py-4 bg-red-50 text-red-500 rounded-xl font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+                >
+                  <LogOut size={20} />
+                  Баромадан аз ҳисоб
+                </button>
+              </div>
+            )}
             
             <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
               <h4 className="font-bold mb-4 text-gray-500 text-sm uppercase tracking-wider">Барнома</h4>
@@ -1003,53 +1030,28 @@ export default function App() {
               </div>
 
               <div className="mt-6 flex gap-2 sticky bottom-0 bg-white pt-2.5 pb-0.5">
-                <button 
-                  onClick={() => {
-                    const contactMethods = [];
-                    if (selectedJob.phone) contactMethods.push({ type: 'phone', val: selectedJob.phone });
-                    if (selectedJob.whatsapp) contactMethods.push({ type: 'whatsapp', val: selectedJob.whatsapp });
-                    if (selectedJob.telegram) contactMethods.push({ type: 'telegram', val: selectedJob.telegram });
-                    if (selectedJob.instagram) contactMethods.push({ type: 'instagram', val: selectedJob.instagram });
-
-                    const saveApp = () => {
-                      const newApp = {
-                        id: Math.random().toString(36).substr(2, 9),
-                        jobId: selectedJob?.id,
-                        jobTitle: selectedJob?.title,
-                        company: selectedJob?.company,
-                        applicantName: userName,
-                        applicantAvatar: currentAvatar,
-                        phone: userPhone,
-                        socials: userSocials,
-                        timestamp: Date.now(),
-                        status: 'pending'
-                      };
-                      setApplications(prev => [...prev, newApp]);
-                    };
-
-                    if (contactMethods.length === 1) {
-                      saveApp();
-                      const method = contactMethods[0];
-                      if (method.type === 'phone') window.location.href = `tel:${method.val}`;
-                      else if (method.type === 'whatsapp') window.open(`https://wa.me/${method.val.replace(/\D/g, '')}`, '_blank');
-                      else if (method.type === 'telegram') window.open(`https://t.me/${method.val.replace('@', '')}`, '_blank');
-                      else if (method.type === 'instagram') window.open(`https://instagram.com/${method.val.replace('@', '')}`, '_blank');
-                      alert('Дархости шумо фиристода шуд!');
-                    } else {
-                      setShowApplyModal(true);
-                    }
-                  }}
-                  className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-bold shadow-lg shadow-blue-100 active:scale-95 transition-transform text-xs"
-                >
-                  Дархост {(() => {
-                    const methods = [];
-                    if (selectedJob.phone) methods.push('Телефон');
-                    if (selectedJob.whatsapp) methods.push('WhatsApp');
-                    if (selectedJob.telegram) methods.push('Telegram');
-                    if (selectedJob.instagram) methods.push('Instagram');
-                    return methods.length === 1 ? `(${methods[0]})` : '';
-                  })()}
-                </button>
+                <div className="flex-1 flex gap-2">
+                  {selectedJob.phone && (
+                    <a 
+                      href={`tel:${selectedJob.phone}`}
+                      className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-bold shadow-lg shadow-blue-100 active:scale-95 transition-transform text-xs text-center flex items-center justify-center gap-2"
+                    >
+                      <Phone size={14} />
+                      Занг
+                    </a>
+                  )}
+                  {selectedJob.whatsapp && (
+                    <a 
+                      href={`https://wa.me/${selectedJob.whatsapp.replace(/\D/g, '')}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex-1 py-3 bg-green-500 text-white rounded-xl font-bold shadow-lg shadow-green-100 active:scale-95 transition-transform text-xs text-center flex items-center justify-center gap-2"
+                    >
+                      <MessageCircle size={16} />
+                      WhatsApp
+                    </a>
+                  )}
+                </div>
                 <div className="flex flex-col items-center">
                   <button 
                     onClick={() => toggleSaveJob(selectedJob.id)}
@@ -1066,112 +1068,6 @@ export default function App() {
                     />
                   </button>
                 </div>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Application Modal */}
-      <AnimatePresence>
-        {showApplyModal && (
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setShowApplyModal(false)}
-          >
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-white p-6 rounded-2xl w-full max-w-sm relative"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <h3 className="text-xl font-bold mb-4">Дархости кор</h3>
-              <p className="text-gray-500 mb-6 text-sm">Барои тамос маълумоти худро ворид кунед.</p>
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-[10px] font-bold text-gray-400 mb-1 ml-1 uppercase">Телефон</label>
-                  <input 
-                    type="tel"
-                    placeholder="+992 900 00 00 00"
-                    className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all font-mono text-sm"
-                    value={phoneNumber}
-                    onChange={(e) => setPhoneNumber(e.target.value)}
-                  />
-                </div>
-                <div className="grid grid-cols-1 gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 flex items-center justify-center bg-green-500 text-white rounded-xl shadow-md shrink-0">
-                      <MessageCircle size={20} />
-                    </div>
-                    <input 
-                      type="text"
-                      placeholder="WhatsApp (рақам)"
-                      className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500 transition-all text-sm"
-                      value={applicantSocials.whatsapp}
-                      onChange={(e) => setApplicantSocials({...applicantSocials, whatsapp: e.target.value})}
-                    />
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 flex items-center justify-center bg-sky-500 text-white rounded-xl shadow-md shrink-0">
-                      <Send size={18} />
-                    </div>
-                    <input 
-                      type="text"
-                      placeholder="Telegram (@username)"
-                      className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500 transition-all text-sm"
-                      value={applicantSocials.telegram}
-                      onChange={(e) => setApplicantSocials({...applicantSocials, telegram: e.target.value})}
-                    />
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 flex items-center justify-center bg-gradient-to-tr from-yellow-400 via-pink-500 to-purple-600 text-white rounded-xl shadow-md shrink-0">
-                      <Instagram size={20} />
-                    </div>
-                    <input 
-                      type="text"
-                      placeholder="Instagram (@username)"
-                      className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500 transition-all text-sm"
-                      value={applicantSocials.instagram}
-                      onChange={(e) => setApplicantSocials({...applicantSocials, instagram: e.target.value})}
-                    />
-                  </div>
-                </div>
-                <button 
-                  onClick={() => {
-                    const newApp = {
-                      id: Math.random().toString(36).substr(2, 9),
-                      jobId: selectedJob?.id,
-                      jobTitle: selectedJob?.title,
-                      company: selectedJob?.company,
-                      applicantName: userName,
-                      applicantAvatar: currentAvatar,
-                      phone: phoneNumber,
-                      socials: applicantSocials,
-                      timestamp: Date.now(),
-                      status: 'pending'
-                    };
-                    setApplications(prev => [...prev, newApp]);
-                    
-                    // Logic to open one of the employer's contacts if they exist
-                    if (selectedJob?.whatsapp) {
-                      window.open(`https://wa.me/${selectedJob.whatsapp.replace(/\D/g, '')}`, '_blank');
-                    } else if (selectedJob?.telegram) {
-                      window.open(`https://t.me/${selectedJob.telegram.replace('@', '')}`, '_blank');
-                    } else if (selectedJob?.phone) {
-                      window.location.href = `tel:${selectedJob.phone}`;
-                    }
-
-                    alert(`Дархости шумо бо муваффақият фиристода шуд!`);
-                    setShowApplyModal(false);
-                  }}
-                  className="w-full py-4 bg-blue-600 text-white rounded-xl font-bold active:scale-95 transition-transform mt-2 shadow-lg shadow-blue-100"
-                >
-                  Фиристодан
-                </button>
               </div>
             </motion.div>
           </motion.div>
@@ -1381,7 +1277,7 @@ export default function App() {
             id="nav-profile"
             active={activeTab === 'profile'} 
             onClick={() => setActiveTab('profile')}
-            icon={User}
+            icon={UserIcon}
             label="Profile"
             avatar={currentAvatar}
           />
