@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Search, 
-  MapPin, 
   Briefcase, 
   Clock, 
   Bookmark, 
@@ -10,8 +9,8 @@ import {
   X,
   Home, 
   User, 
+  Menu,
   Bell, 
-  Building2,
   TrendingUp,
   LayoutGrid,
   Settings,
@@ -49,70 +48,60 @@ const CATEGORIES = [
 const CITIES = ['Ҳама', 'Душанбе', 'Хуҷанд', 'Кӯлоб', 'Бохтар', 'Истаравшан'];
 
 // Job Card Component for reuse
-const JobCard = ({ job, setSelectedJob, toggleSaveJob, savedJobIds, onDelete }: any) => (
+const JobCard = ({ job, setSelectedJob, toggleSaveJob, savedJobIds }: any) => (
   <motion.div 
     layoutId={job.id}
     key={job.id}
     onClick={() => setSelectedJob(job)}
-    className="bg-white py-4 px-5 rounded-3xl border border-gray-100 shadow-sm active:bg-gray-50 transition-colors cursor-pointer relative"
+    className="bg-white py-1.5 px-4 rounded-3xl border border-gray-100 shadow-sm active:bg-gray-50 transition-colors cursor-pointer relative"
     id={`job-card-${job.id}`}
   >
     <div className="flex justify-between items-start">
-      <div className="flex gap-4">
-        <div className="w-14 h-14 rounded-full overflow-hidden bg-gray-50 flex items-center justify-center border border-gray-100">
-          <img src={job.logo} alt={job.company} className="w-10 h-10 object-contain rounded-full" />
+      <div className="flex gap-3">
+        <div className="w-10 h-10 rounded-full overflow-hidden bg-gray-50 flex items-center justify-center border border-gray-100">
+          <img src={job.logo} alt={job.company} className="w-7 h-7 object-contain rounded-full" />
         </div>
         <div>
-          <h4 className="font-bold text-lg leading-tight">{job.title}</h4>
-          <p className="text-gray-500 text-sm flex items-center gap-1">
-            <Building2 size={14} /> {job.company}
-          </p>
+          <h4 className="font-bold text-base leading-tight">{job.title}</h4>
+          <p className="text-gray-500 text-[11px] mt-0.5">{job.company}</p>
+
         </div>
       </div>
-      <div className="flex flex-col gap-2">
-        <button 
-          onClick={(e) => { 
-            e.stopPropagation(); 
-            toggleSaveJob(job.id);
-          }}
-          className="p-2 rounded-full hover:bg-gray-100 transition-colors"
-        >
-          <Bookmark 
-            size={20} 
-            className={cn(
-              savedJobIds.includes(job.id) ? "text-blue-600 fill-blue-600" : "text-gray-400"
-            )} 
-          />
-        </button>
-        {onDelete && (
+      <div className="flex flex-col items-end gap-1">
+        <div className="flex flex-col gap-1 items-end">
           <button 
-            onClick={(e) => {
-              e.stopPropagation();
-              onDelete(job.id);
+            onClick={(e) => { 
+              e.stopPropagation(); 
+              toggleSaveJob(job.id);
             }}
-            className="p-2 rounded-full bg-red-50 text-red-500 hover:bg-red-100 transition-colors"
-            title="Нест кардан"
+            className="p-2 rounded-full hover:bg-gray-100 transition-colors"
           >
-            <X size={18} />
+            <Bookmark 
+              size={20} 
+              className={cn(
+                savedJobIds.includes(job.id) ? "text-blue-600 fill-blue-600" : "text-gray-400"
+              )} 
+            />
           </button>
-        )}
+        </div>
       </div>
     </div>
 
-    <div className="mt-3 flex flex-wrap gap-2">
-      {job.tags.map((tag: string) => (
-        <span key={tag} className="px-3 py-1 bg-gray-100 text-gray-600 rounded-full text-xs font-semibold">
-          {tag}
-        </span>
-      ))}
+    <div className="mt-1 flex flex-wrap gap-1.5">
+      <span className="px-2 py-0.5 bg-gray-100 text-gray-500 rounded-full text-[10px] font-semibold">
+        {job.location}
+      </span>
+      <span className="px-2 py-0.5 bg-gray-100 text-gray-500 rounded-full text-[10px] font-semibold">
+        {job.category}
+      </span>
     </div>
 
-    <div className="mt-4 pt-4 border-t border-gray-50 flex items-center justify-between">
-      <div className="flex items-center gap-1 text-blue-600 font-bold">
+    <div className="mt-3 pt-3 border-t border-gray-50 flex items-center justify-between">
+      <div className="flex items-center gap-1 text-blue-600 font-bold text-sm">
         <span>{job.salary}</span>
       </div>
-      <div className="flex items-center gap-1 text-gray-400 text-xs">
-        <Clock size={14} />
+      <div className="flex items-center gap-1 text-gray-400 text-[10px]">
+        <Clock size={12} />
         <span>{job.createdAt ? formatRelativeTime(job.createdAt) : job.posted}</span>
       </div>
     </div>
@@ -180,6 +169,13 @@ export default function App() {
     return saved ? JSON.parse(saved) : [];
   });
 
+  const [notifications, setNotifications] = useState<any[]>(() => {
+    const saved = localStorage.getItem('notifications');
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const [showNotifications, setShowNotifications] = useState(false);
+
   const [selectedJob, setSelectedJob] = useState<typeof INITIAL_JOBS[0] | null>(null);
   const [showApplyModal, setShowApplyModal] = useState(false);
   const [showAddJobModal, setShowAddJobModal] = useState(false);
@@ -242,20 +238,53 @@ export default function App() {
   }, [applications]);
 
   useEffect(() => {
+    localStorage.setItem('notifications', JSON.stringify(notifications));
+  }, [notifications]);
+
+  useEffect(() => {
     setPhoneNumber(userPhone);
     setApplicantSocials(userSocials);
   }, [userPhone, userSocials]);
 
+  // Notification matching logic
+  useEffect(() => {
+    if (savedJobIds.length === 0) return;
+
+    // Get categories and locations from saved jobs
+    const savedJobs = jobs.filter((j: any) => savedJobIds.includes(j.id));
+    const criteria = savedJobs.reduce((acc: any[], current: any) => {
+      const exists = acc.find(c => c.category === current.category && c.location === current.location);
+      if (!exists) acc.push({ category: current.category, location: current.location });
+      return acc;
+    }, []);
+
+    // Find jobs matching criteria that aren't already in notifications or saved
+    const matches = jobs.filter((job: any) => {
+      // Not already saved
+      if (savedJobIds.includes(job.id)) return false;
+      // Not already notified
+      if (notifications.some(n => n.jobId === job.id)) return false;
+      
+      return criteria.some((c: any) => c.category === job.category && c.location === job.location);
+    });
+
+    if (matches.length > 0) {
+      const newNotifs = matches.map(job => ({
+        id: Math.random().toString(36).substr(2, 9),
+        jobId: job.id,
+        title: job.title,
+        company: job.company,
+        timestamp: Date.now(),
+        read: false
+      }));
+      setNotifications(prev => [...newNotifs, ...prev]);
+    }
+  }, [jobs, savedJobIds, notifications]);
+  
   const toggleSaveJob = (id: string) => {
     setSavedJobIds(prev => 
       prev.includes(id) ? prev.filter(jobId => jobId !== id) : [...prev, id]
     );
-  };
-
-  const deleteJob = (id: string) => {
-    setJobs(prev => prev.filter((job: any) => job.id !== id));
-    setSavedJobIds(prev => prev.filter(jobId => jobId !== id));
-    setApplications(prev => prev.filter(app => app.jobId !== id));
   };
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -321,28 +350,79 @@ export default function App() {
       <header className="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-gray-100 px-3 py-3">
         <div className="flex items-center justify-between max-w-lg mx-auto">
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-blue-600 flex items-center gap-2">
-              <span className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-white text-sm">К</span>
-              Корёб
-            </h1>
+            <button className="p-2 rounded-full hover:bg-gray-100 transition-colors">
+              <Menu size={22} className="text-gray-600" />
+            </button>
           </div>
           <div className="flex items-center gap-4">
-            <button 
-              onClick={() => setActiveTab('settings')}
-              className="p-2 rounded-full hover:bg-gray-100 transition-colors text-gray-600"
-            >
-              <Settings size={20} />
-            </button>
-            <button className="p-2 rounded-full hover:bg-gray-100 transition-colors relative" id="notification-bell">
-              <Bell size={18} className="text-gray-600" />
-              <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 bg-red-500 rounded-full border-2 border-white"></span>
-            </button>
-            <div className="w-9 h-9 rounded-full border-2 border-blue-100 p-0.5" id="user-avatar">
-              <img 
-                src={currentAvatar} 
-                alt="Profile" 
-                className="w-full h-full rounded-full object-cover"
-              />
+            <div className="relative">
+              <button 
+                onClick={() => setShowNotifications(!showNotifications)}
+                className="p-2 rounded-full hover:bg-gray-100 transition-colors relative" 
+                id="notification-bell"
+              >
+                <Bell size={18} className="text-gray-600" />
+                {notifications.filter(n => !n.read).length > 0 && (
+                  <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full border-2 border-white"></span>
+                )}
+              </button>
+
+              <AnimatePresence>
+                {showNotifications && (
+                  <>
+                    <div 
+                      className="fixed inset-0 z-40" 
+                      onClick={() => setShowNotifications(false)} 
+                    />
+                    <motion.div 
+                      initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                      className="absolute right-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-gray-100 z-50 overflow-hidden"
+                    >
+                      <div className="p-4 border-b border-gray-50 flex items-center justify-between">
+                        <h4 className="font-bold text-sm">Огоҳиномаҳо</h4>
+                        <button 
+                          onClick={() => setNotifications(notifications.map(n => ({...n, read: true})))}
+                          className="text-[10px] text-blue-600 font-bold"
+                        >
+                          Ҳамаро хондан
+                        </button>
+                      </div>
+                      <div className="max-h-80 overflow-y-auto no-scrollbar">
+                        {notifications.length > 0 ? (
+                          notifications.map((n) => (
+                            <div 
+                              key={n.id} 
+                              onClick={() => {
+                                const job = jobs.find((j: any) => j.id === n.jobId);
+                                if (job) setSelectedJob(job);
+                                setNotifications(notifications.map(notif => 
+                                  notif.id === n.id ? {...notif, read: true} : notif
+                                ));
+                                setShowNotifications(false);
+                              }}
+                              className={cn(
+                                "p-3 border-b border-gray-50 cursor-pointer transition-colors hover:bg-gray-50",
+                                !n.read && "bg-blue-50/30"
+                              )}
+                            >
+                              <p className="text-xs font-bold leading-tight">Кори нав пайдо шуд: {n.title}</p>
+                              <p className="text-[10px] text-gray-500 mt-0.5">{n.company}</p>
+                              <p className="text-[9px] text-gray-400 mt-1">{formatRelativeTime(n.timestamp)}</p>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="p-8 text-center">
+                            <Bell size={24} className="text-gray-200 mx-auto mb-2" />
+                            <p className="text-xs text-gray-400">Огоҳиномаҳо нест</p>
+                          </div>
+                        )}
+                      </div>
+                    </motion.div>
+                  </>
+                )}
+              </AnimatePresence>
             </div>
           </div>
         </div>
@@ -423,19 +503,25 @@ export default function App() {
                 <h3 className="font-bold text-lg">Категорияҳо</h3>
               </div>
               <div className="grid grid-cols-2 gap-3" id="categories-grid">
-                {CATEGORIES.map((cat) => (
-                  <motion.div 
-                    key={cat.name}
-                    whileTap={{ scale: 0.95 }}
-                    onClick={() => setSelectedCategory(cat.name)}
-                    className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm flex flex-col items-center gap-2 cursor-pointer hover:border-blue-200 transition-colors"
-                  >
-                    <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600">
-                      <cat.icon size={20} />
-                    </div>
-                    <span className="font-semibold text-xs text-center leading-tight">{cat.name}</span>
-                  </motion.div>
-                ))}
+                {CATEGORIES.map((cat) => {
+                  const jobCount = jobs.filter((j: any) => j.category === cat.name).length;
+                  return (
+                    <motion.div 
+                      key={cat.name}
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => setSelectedCategory(cat.name)}
+                      className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm flex flex-col items-center gap-2 cursor-pointer hover:border-blue-200 transition-colors relative"
+                    >
+                      <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600">
+                        <cat.icon size={20} />
+                      </div>
+                      <span className="font-semibold text-xs text-center leading-tight">{cat.name}</span>
+                      <div className="absolute bottom-2 right-2 flex items-center justify-center min-w-[16px] h-4 px-1 rounded-md bg-blue-100">
+                        <span className="text-[9px] font-bold text-blue-700">{jobCount}</span>
+                      </div>
+                    </motion.div>
+                  );
+                })}
               </div>
             </>
           )}
@@ -543,7 +629,6 @@ export default function App() {
                   setSelectedJob={setSelectedJob} 
                   toggleSaveJob={toggleSaveJob} 
                   savedJobIds={savedJobIds} 
-                  onDelete={deleteJob}
                 />
               ))
             ) : (
@@ -835,15 +920,13 @@ export default function App() {
                   <img src={selectedJob.logo} alt={selectedJob.company} className="w-12 h-12 object-contain rounded-full" />
                 </div>
                 <h3 className="text-lg font-bold mb-1">{selectedJob.title}</h3>
-                <p className="text-blue-600 font-semibold mb-3 text-xs">{selectedJob.company}</p>
+                <p className="text-blue-600 font-semibold mb-6 text-sm">{selectedJob.company}</p>
                 
-                <div className="flex gap-2.5 mb-5">
-                  <div className="flex items-center gap-1.5 px-2.5 py-1 bg-gray-50 rounded-lg text-gray-500 text-[10px]">
-                    <MapPin size={12} />
-                    {selectedJob.location}
-                  </div>
-                  <div className="flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 text-blue-600 rounded-lg text-[10px] font-bold">
-                    {selectedJob.salary}
+                <div className="flex flex-col gap-2 mb-5">
+                  <div className="w-full flex justify-center">
+                    <div className="px-4 py-1.5 bg-blue-50 text-blue-600 rounded-xl text-xs font-bold">
+                      {selectedJob.salary}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -967,20 +1050,22 @@ export default function App() {
                     return methods.length === 1 ? `(${methods[0]})` : '';
                   })()}
                 </button>
-                <button 
-                  onClick={() => toggleSaveJob(selectedJob.id)}
-                  className={cn(
-                    "p-3 rounded-xl transition-all active:scale-95",
-                    savedJobIds.includes(selectedJob.id) 
-                      ? "bg-blue-50 text-blue-600" 
-                      : "bg-gray-50 text-gray-400 hover:text-blue-600"
-                  )}
-                >
-                  <Bookmark 
-                    size={20} 
-                    className={savedJobIds.includes(selectedJob.id) ? "fill-blue-600" : ""} 
-                  />
-                </button>
+                <div className="flex flex-col items-center">
+                  <button 
+                    onClick={() => toggleSaveJob(selectedJob.id)}
+                    className={cn(
+                      "p-3 rounded-xl transition-all active:scale-95",
+                      savedJobIds.includes(selectedJob.id) 
+                        ? "bg-blue-50 text-blue-600" 
+                        : "bg-gray-50 text-gray-400 hover:text-blue-600"
+                    )}
+                  >
+                    <Bookmark 
+                      size={20} 
+                      className={savedJobIds.includes(selectedJob.id) ? "fill-blue-600" : ""} 
+                    />
+                  </button>
+                </div>
               </div>
             </motion.div>
           </motion.div>
@@ -1298,6 +1383,7 @@ export default function App() {
             onClick={() => setActiveTab('profile')}
             icon={User}
             label="Profile"
+            avatar={currentAvatar}
           />
         </div>
       </nav>
@@ -1315,12 +1401,13 @@ export default function App() {
   );
 }
 
-function NavItem({ active, onClick, icon: Icon, id }: { 
+function NavItem({ active, onClick, icon: Icon, id, avatar }: { 
   active: boolean, 
   onClick: () => void, 
   icon: any,
   label: string,
-  id: string
+  id: string,
+  avatar?: string
 }) {
   return (
     <button 
@@ -1331,7 +1418,16 @@ function NavItem({ active, onClick, icon: Icon, id }: {
         active ? "text-blue-600" : "text-gray-400 hover:text-gray-600"
       )}
     >
-      <Icon size={24} />
+      {avatar ? (
+        <div className={cn(
+          "w-6 h-6 rounded-full overflow-hidden border",
+          active ? "border-blue-600" : "border-gray-300"
+        )}>
+          <img src={avatar} alt="Avatar" className="w-full h-full object-cover" />
+        </div>
+      ) : (
+        <Icon size={24} />
+      )}
       {active && (
         <motion.div 
           layoutId="activeTab"
